@@ -2,18 +2,18 @@ import torch
 import torch.nn as nn
 import numpy as np
 import os
-from Aconfig import (Config, DEVICE)
-from Bmodel import (PINN1, PINN2, PINN3)
+from Aconfig import (config, DEVICE)
+from Bmodel import (PINN)
 import matplotlib.pyplot as plt
 
 
-config = Config()
+
 x_min = config.x_min
 x_max = config.x_max    
 t_min = config.t_min
 t_max = config.t_max
 c = config.c
-delta = config.delta
+
 
 
 
@@ -30,12 +30,11 @@ def exact_solution(x, t):
 
     return u
 
-model1 = PINN1().to(DEVICE)
-model2 = PINN2().to(DEVICE) 
-model3 = PINN3().to(DEVICE)
+model = PINN().to(DEVICE)
+
 
 # 2. Load the saved checkpoint
-checkpoint_path = "saved_models/hybrid_apinn.pth"
+checkpoint_path = "saved_models/pinn.pth"
 
 checkpoint = torch.load(
     checkpoint_path,
@@ -47,86 +46,22 @@ checkpoint = torch.load(
 print(checkpoint.keys())
 
 # Restore the saved model states
-model1.load_state_dict(checkpoint["model1"])
-model2.load_state_dict(checkpoint["model2"])
-model3.load_state_dict(checkpoint["model3"])
+model.load_state_dict(checkpoint["model"])
 
-print("All five trained models loaded successfully.")
+print("model loaded successfully.")
 
-model1.eval()
-model2.eval()
-model3.eval()
+model.eval()  # Set the model to evaluation mode
 
 
-def hybrid_predict(x, t):
+def predict(x, t):
+    # Ensure x and t are torch tensors and on the correct device
+    if not isinstance(x, torch.Tensor):
+        x = torch.tensor(x, dtype=torch.float64, device=DEVICE)
+    if not isinstance(t, torch.Tensor):
+        t = torch.tensor(t, dtype=torch.float64, device=DEVICE)
 
-    s2_lower = -0.2 + c*t - delta
-    s2_upper = -0.2 + c*t + delta
-
-    s3_lower =  0.2 + c*t - delta
-    s3_upper =  0.2 + c*t + delta
-
-    u = torch.zeros_like(x)
-
-    # Omega 1
-    idx = (x < s2_lower).squeeze()
-
-    if idx.any():
-        u[idx, :] = model1(x[idx], t[idx])
-
-    # omega2 lower line solution
-    idx = (x == s2_lower ).squeeze()
-
-    if idx.any():
-        u[idx, :] = ( model1(x[idx], t[idx]) +  model2(x[idx], t[idx])) / 2.0
-
-    # Omega 2
-    idx = (
-        (x > s2_lower) &
-        (x < s2_upper)
-    ).squeeze()
-
-    if idx.any():
-        u[idx, :] = model2(x[idx], t[idx])
-
-    # omega2 upper line solution
-    idx = (x == s2_upper).squeeze()
-    
-    if idx.any():
-        u[idx, :] = ( model1(x[idx], t[idx]) +  model2(x[idx], t[idx])) / 2.0
-
-
-    # Omega1
-    idx = ((x > s2_upper) & (x < s3_lower)).squeeze()
-
-    if idx.any():
-        u[idx, :] = model1(x[idx], t[idx])
-
-    # omega3 lower line solution
-    idx = (x == s3_lower).squeeze()
-
-    if idx.any():
-        u[idx, :] = ( model1(x[idx], t[idx]) + model3(x[idx], t[idx]) )/2.0
-
-
-    # omega3
-    idx = ((x > s3_lower) & (x < s3_upper)).squeeze()
-
-    if idx.any():
-        u[idx, :] = model3(x[idx], t[idx])
-
-    # omega3 upper line solution
-    idx = (x == s3_upper).squeeze()
-
-    if idx.any():
-        u[idx, :] = ( model1(x[idx], t[idx]) + model3(x[idx], t[idx]) )/2.0
-
-    # omega1
-    idx = (x > s3_upper).squeeze()
-
-    if idx.any():
-        u[idx, :] = model1(x[idx], t[idx])
-
+    # Forward pass through the model
+    u = model(x, t)
 
     return u
 
@@ -145,21 +80,21 @@ X_grid, T_grid = np.meshgrid(x_values, t_values)
 # Convert the grid to PyTorch tensors
 x_tensor = torch.tensor(
     X_grid.reshape(-1, 1),
-    dtype=torch.float32,
+    dtype=torch.float64,
     device=DEVICE
 )
 
 t_tensor = torch.tensor(
     T_grid.reshape(-1, 1),
-    dtype=torch.float32,
+    dtype=torch.float64,
     device=DEVICE
 )
 
 # =========================================================
-# 2. Calculate the hybrid APINN prediction
+# 2. Calculate the PINN prediction
 # =========================================================
 with torch.no_grad():
-    U_pred_tensor = hybrid_predict(x_tensor, t_tensor)
+    U_pred_tensor = predict(x_tensor, t_tensor)
 
 U_pred = U_pred_tensor.detach().cpu().numpy().reshape(Nt, Nx)
 
@@ -203,7 +138,7 @@ x_plot = np.linspace(x_min, x_max, 2000)
 # Convert x to PyTorch tensor
 x_plot_tensor = torch.tensor(
     x_plot.reshape(-1, 1),
-    dtype=torch.float32,
+    dtype=torch.float64,
     device=DEVICE
 )
 
@@ -215,7 +150,7 @@ fig, axes = plt.subplots(
 
 # Display global errors above the plots
 fig.suptitle(
-    f"Hybrid APINN | Absolute L2 Error = {absolute_L2:.6e} | "
+    f"PINN | Absolute L2 Error = {absolute_L2:.6e} | "
     f"Relative L2 Error = {relative_L2:.6e} "
     f"({100 * relative_L2:.4f}%)",
     fontsize=14,
@@ -231,9 +166,9 @@ for i, time_value in enumerate(time_instants):
         fill_value=time_value
     )
 
-    # Hybrid APINN prediction
+    # PINN prediction
     with torch.no_grad():
-        u_pred_tensor = hybrid_predict(
+        u_pred_tensor = predict(
             x_plot_tensor,
             t_plot_tensor
         )
@@ -258,7 +193,7 @@ for i, time_value in enumerate(time_instants):
         u_pred,
         'r--',
         linewidth=2,
-        label="Hybrid APINN"
+        label="PINN"
     )
 
     axes[i].set_title(f"Solution at t = {time_value}")
@@ -288,12 +223,12 @@ axes[0].set_xlabel("x")
 axes[0].set_ylabel("t")
 fig.colorbar(contour1, ax=axes[0])
 
-# Hybrid APINN prediction
+# PINN prediction
 contour2 = axes[1].contourf(
     X_grid, T_grid, U_pred,
     levels=50, cmap="viridis"
 )
-axes[1].set_title("Hybrid APINN Prediction")
+axes[1].set_title("PINN Prediction")
 axes[1].set_xlabel("x")
 axes[1].set_ylabel("t")
 fig.colorbar(contour2, ax=axes[1])
@@ -321,7 +256,7 @@ x_plot = np.linspace(x_min, x_max, 2000)
 
 x_plot_tensor = torch.tensor(
     x_plot.reshape(-1, 1),
-    dtype=torch.float32,
+    dtype=torch.float64,
     device=DEVICE
 )
 
@@ -334,15 +269,15 @@ fig, axes = plt.subplots(
 # Reserve space at the top for the error information
 fig.subplots_adjust(top=0.78)
 
-# Print both errors above the graphs
-fig.text(
-    0.5, 0.96,
-    f"Absolute L2 Error = {absolute_L2:.6e}",
-    ha="center",
-    va="center",
-    fontsize=13,
-    fontweight="bold"
-)
+# # Print both errors above the graphs
+# fig.text(
+#     0.5, 0.96,
+#     f"Absolute L2 Error = {absolute_L2:.6e}",
+#     ha="center",
+#     va="center",
+#     fontsize=13,
+#     fontweight="bold"
+# )
 
 fig.text(
     0.5, 0.90,
@@ -372,7 +307,7 @@ for i, time_value in enumerate(time_instants):
     )
 
     with torch.no_grad():
-        u_pred_tensor = hybrid_predict(
+        u_pred_tensor = predict(
             x_plot_tensor,
             t_plot_tensor
         )
@@ -391,7 +326,7 @@ for i, time_value in enumerate(time_instants):
     axes[i].plot(
         x_plot, u_pred,
         "r--", linewidth=2,
-        label="Hybrid APINN"
+        label="PINN"
     )
 
     axes[i].set_title(f"Solution at t = {time_value}")

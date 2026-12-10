@@ -9,6 +9,7 @@ from Bmodel import (PINN)
 from Dloss import (PDE_Residual, Omega_Loss)
 from Cdomain import (sample_omega)
 import time
+
 time_start = time.time()
 c = config.c
 x_max = config.x_max
@@ -63,6 +64,6 @@ os.makedirs("saved_models", exist_ok=True)
 
 torch.save({
     "model": model.state_dict(),
-}, "saved_models/hybrid_apinn.pth")
+}, "saved_models/pinn.pth")
 
 print("All trained models saved successfully.")
