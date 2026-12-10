@@ -1,4 +1,4 @@
-# PINNs-28-10-2026
+# PINNs-01-12-2026
 
 # This is done with standard PINNs algorithm
 The governing equation is
